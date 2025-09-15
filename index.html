@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ARDS Lung Compliance Simulator v2</title>
+    <style>
+        /* CSS is embedded here */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f0f4f8;
+            color: #333;
+            padding: 20px;
+        }
+
+        h1 {
+            color: #1e3a5f;
+        }
+
+        #app-container {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 40px;
+            width: 100%;
+            max-width: 900px;
+        }
+
+        #controls {
+            background-color: #ffffff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            min-width: 250px;
+        }
+
+        #controls label {
+            font-weight: bold;
+        }
+
+        input[type="range"] {
+            width: 100%;
+        }
+
+        #breathButton {
+            padding: 10px 15px;
+            font-size: 16px;
+            font-weight: bold;
+            color: #fff;
+            background-color: #007bff;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+
+        #breathButton:hover {
+            background-color: #0056b3;
+        }
+
+        #breathButton:disabled {
+            background-color: #5a8bb9;
+            cursor: not-allowed;
+        }
+        
+        #scenario-selector {
+             display: flex;
+             justify-content: space-around;
+             gap: 10px;
+        }
+
+        #scenario-selector button {
+            flex-grow: 1;
+            padding: 8px;
+            cursor: pointer;
+            border: 1px solid #ccc;
+            background-color: #f9f9f9;
+            border-radius: 5px;
+        }
+        
+        #scenario-selector button.active {
+            background-color: #1e3a5f;
+            color: white;
+            border-color: #1e3a5f;
+        }
+
+        #lung-container {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr);
+            gap: 5px;
+            width: 320px;
+            height: 320px;
+            padding: 10px;
+            background-color: #e0e8f0;
+            border-radius: 8px;
+            border: 2px solid #b0c4de;
+        }
+
+        .alveolus {
+            width: 100%;
+            height: 100%;
+            background-color: #87CEEB; /* Sky blue for healthy */
+            border-radius: 50%;
+            transition: all 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55); /* Added a bouncy transition */
+        }
+
+        .collapsed {
+            background-color: #4682B4; /* Steel blue for collapsed */
+            transform: scale(0.4);
+        }
+
+        .overdistended {
+            background-color: #FF6347; /* Tomato red for danger */
+            border: 2px solid #DC143C;
+        }
+
+        #data-display {
+            background-color: #ffffff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            min-width: 250px;
+        }
+        
+        #data-display p {
+            margin: 10px 0;
+            font-size: 1.1em;
+        }
+
+        #data-display span {
+            font-weight: bold;
+            color: #0056b3;
+            float: right;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>ARDS Lung Compliance Simulator 🫁</h1>
+
+    <div id="app-container">
+        <div id="controls">
+            <h3>Scenario</h3>
+            <div id="scenario-selector">
+                <button id="healthyBtn" class="active">Healthy</button>
+                <button id="ardsBtn">ARDS</button>
+            </div>
+            <hr>
+            <h3>Ventilator Settings</h3>
+            <label for="tvSlider">Tidal Volume: <span id="tvValue">500</span> mL</label>
+            <input type="range" id="tvSlider" min="300" max="700" value="500" step="10">
+            
+            <label for="peepSlider">PEEP: <span id="peepValue">5</span> cmH₂O</label>
+            <input type="range" id="peepSlider" min="0" max="20" value="5">
+            
+            <button id="breathButton">Deliver Breath</button>
+        </div>
+        
+        <div id="lung-container"></div>
+        
+        <div id="data-display">
+            <h3>Lung Mechanics</h3>
+            <p>Peak Pressure (PIP): <span id="pip">--</span> cmH₂O</p>
+            <p>Plateau Pressure (Pplat): <span id="pplat">--</span> cmH₂O</p>
+            <p>Driving Pressure (ΔP): <span id="dp">--</span> cmH₂O</p>
+            <p>Compliance (Crs): <span id="compliance">--</span> mL/cmH₂O</p>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // UI Elements
+            const lungContainer = document.getElementById('lung-container');
+            const tvSlider = document.getElementById('tvSlider');
+            const peepSlider = document.getElementById('peepSlider');
+            const breathButton = document.getElementById('breathButton');
+            const healthyBtn = document.getElementById('healthyBtn');
+            const ardsBtn = document.getElementById('ardsBtn');
+            const tvValueSpan = document.getElementById('tvValue');
+            const peepValueSpan = document.getElementById('peepValue');
+            const pipSpan = document.getElementById('pip');
+            const pplatSpan = document.getElementById('pplat');
+            const dpSpan = document.getElementById('dp');
+            const complianceSpan = document.getElementById('compliance');
+
+            // Simulation State
+            let alveoli = [];
+            const numAlveoli = 100;
+            let currentScenario = 'healthy';
+            const RESISTANCE = 5; 
+
+            // -- INITIALIZATION --
+            function initializeApp() {
+                addEventListeners();
+                setScenario('healthy'); // This now also creates and sets up the initial lung state
+            }
+
+            // -- EVENT LISTENERS --
+            function addEventListeners() {
+                tvSlider.addEventListener('input', () => tvValueSpan.textContent = tvSlider.value);
+                peepSlider.addEventListener('input', () => {
+                    peepValueSpan.textContent = peepSlider.value;
+                    updatePeepRecruitment(); // DYNAMICALLY UPDATE ON SLIDER CHANGE
+                });
+                breathButton.addEventListener('click', deliverBreath);
+                healthyBtn.addEventListener('click', () => setScenario('healthy'));
+                ardsBtn.addEventListener('click', () => setScenario('ards'));
+            }
+            
+            function setScenario(scenario) {
+                currentScenario = scenario;
+                healthyBtn.classList.toggle('active', scenario === 'healthy');
+                ardsBtn.classList.toggle('active', scenario === 'ards');
+                createLungs();
+                resetDataDisplay();
+            }
+
+            // -- LUNG CREATION & STATE MANAGEMENT --
+            function createLungs() {
+                lungContainer.innerHTML = '';
+                alveoli = [];
+                for (let i = 0; i < numAlveoli; i++) {
+                    const alveolus = document.createElement('div');
+                    alveolus.className = 'alveolus';
+                    
+                    if (currentScenario === 'ards' && Math.random() > 0.4) {
+                        alveolus.classList.add('collapsed');
+                        alveolus.dataset.recruitPeep = Math.floor(Math.random() * 12) + 6; // Recruits between 6-18 PEEP
+                    }
+                    lungContainer.appendChild(alveolus);
+                    alveoli.push(alveolus);
+                }
+                updatePeepRecruitment(); // Set initial state based on default PEEP
+            }
+            
+            // NEW: DYNAMICALLY RECRUIT/DE-RECRUIT ALVEOLI BASED ON PEEP SLIDER
+            function updatePeepRecruitment() {
+                const peep = parseInt(peepSlider.value);
+                alveoli.forEach(alv => {
+                    alv.classList.remove('overdistended');
+                    let baseScale = 1.0;
+                    if (alv.classList.contains('collapsed')) {
+                        if (peep >= parseInt(alv.dataset.recruitPeep)) {
+                            baseScale = 0.8 + (peep * 0.015); // Recruited state
+                        } else {
+                            baseScale = 0.4; // Remains collapsed
+                        }
+                    } else {
+                        baseScale = 0.8 + (peep * 0.015); // Healthy alveolus on PEEP
+                    }
+                    alv.style.transform = `scale(${baseScale})`;
+                });
+            }
+
+            // -- SIMULATION LOGIC --
+            function deliverBreath() {
+                breathButton.disabled = true; // Disable button during animation
+                const tidalVolume = parseInt(tvSlider.value);
+                const peep = parseInt(peepSlider.value);
+
+                // 1. Determine which alveoli are open (already visually set by updatePeepRecruitment)
+                const openAlveoli = alveoli.filter(alv => {
+                    if (alv.classList.contains('collapsed')) {
+                        return peep >= parseInt(alv.dataset.recruitPeep);
+                    }
+                    return true;
+                });
+
+                if (openAlveoli.length === 0) {
+                    alert("No alveoli are open! Lungs cannot be ventilated.");
+                    breathButton.disabled = false;
+                    return;
+                }
+
+                // 2. Calculate mechanics
+                const compliancePerAlveolus = 0.8;
+                const totalCompliance = openAlveoli.length * compliancePerAlveolus;
+                const drivingPressure = tidalVolume / totalCompliance;
+                const plateauPressure = drivingPressure + peep;
+                const peakPressure = plateauPressure + RESISTANCE;
+
+                // 3. Update data display
+                pipSpan.textContent = peakPressure.toFixed(1);
+                pplatSpan.textContent = plateauPressure.toFixed(1);
+                dpSpan.textContent = drivingPressure.toFixed(1);
+                complianceSpan.textContent = totalCompliance.toFixed(1);
+
+                // 4. Animate the INFLATION
+                const volumePerAlveolus = tidalVolume / openAlveoli.length;
+                openAlveoli.forEach(alv => {
+                    const baseScale = 0.8 + (peep * 0.015);
+                    const inflationScale = volumePerAlveolus * 0.05;
+                    const finalScale = baseScale + inflationScale;
+                    alv.style.transform = `scale(${finalScale})`;
+                    if (volumePerAlveolus > 8.5) { // Threshold for overdistension
+                        alv.classList.add('overdistended');
+                    }
+                });
+                
+                // 5. Schedule the DEFLATION after a delay
+                setTimeout(() => {
+                    updatePeepRecruitment(); // Simply return to the correct PEEP baseline
+                    breathButton.disabled = false; // Re-enable the button
+                }, 1200); // 1.2 second delay for exhalation
+            }
+            
+            function resetDataDisplay() {
+                pipSpan.textContent = "--";
+                pplatSpan.textContent = "--";
+                dpSpan.textContent = "--";
+                complianceSpan.textContent = "--";
+            }
+
+            initializeApp();
+        });
+    </script>
+
+</body>
+</html>
